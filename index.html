@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LLM Shepherding: Pay for Hints, Not Answers</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+        .gradient-bg { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
+        .card { backdrop-filter: blur(10px); background: rgba(255,255,255,0.95); }
+        .hint-reveal { animation: fadeIn 0.5s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .pulse { animation: pulse 2s infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+        .token-bar { transition: width 0.8s ease-out; }
+    </style>
+</head>
+<body class="min-h-screen gradient-bg">
+    <div class="container mx-auto px-4 py-8 max-w-6xl">
+        <!-- Header -->
+        <header class="text-center mb-12">
+            <h1 class="text-4xl md:text-5xl font-bold text-white mb-4">🐑 LLM Shepherding</h1>
+            <p class="text-xl text-white/90 mb-2">Pay for Hints, Not Answers</p>
+            <p class="text-white/70 max-w-2xl mx-auto">
+                Based on <a href="https://arxiv.org/abs/2601.22132" target="_blank" class="underline hover:text-white">arXiv:2601.22132</a> — 
+                A small model + short hint from a large model outperforms cascading at 42-94% lower cost.
+            </p>
+        </header>
+
+        <!-- Main Demo Area -->
+        <div class="grid lg:grid-cols-2 gap-6 mb-8">
+            <!-- Problem Selection -->
+            <div class="card rounded-2xl shadow-xl p-6">
+                <h2 class="text-xl font-semibold mb-4 flex items-center gap-2">
+                    <span class="text-2xl">🧮</span> Select a Problem
+                </h2>
+                <select id="problemSelect" class="w-full p-3 border rounded-lg mb-4 text-gray-700">
+                    <option value="math1">GSM8K: Bakery Problem</option>
+                    <option value="math2">GSM8K: Garden Problem</option>
+                    <option value="code1">HumanEval: Fibonacci</option>
+                    <option value="code2">MBPP: Prime Checker</option>
+                </select>
+                
+                <div id="problemDisplay" class="bg-gray-50 rounded-lg p-4 mb-4">
+                    <p class="font-medium text-gray-800" id="problemText">
+                        A bakery sold 235 cupcakes on Monday. On Tuesday, they sold 18 more than Monday. On Wednesday, they sold twice as many as Tuesday. How many cupcakes did they sell in total over the three days?
+                    </p>
+                </div>
+
+                <button id="runDemo" class="w-full bg-gradient-to-r from-purple-600 to-indigo-600 text-white py-3 px-6 rounded-lg font-semibold hover:from-purple-700 hover:to-indigo-700 transition-all">
+                    ▶️ Run Shepherding Demo
+                </button>
+            </div>
+
+            <!-- Cost Comparison -->
+            <div class="card rounded-2xl shadow-xl p-6">
+                <h2 class="text-xl font-semibold mb-4 flex items-center gap-2">
+                    <span class="text-2xl">💰</span> Cost Comparison
+                </h2>
+                <div class="h-64">
+                    <canvas id="costChart"></canvas>
+                </div>
+                <div class="mt-4 text-center">
+                    <span class="text-3xl font-bold text-green-600" id="savings">0%</span>
+                    <span class="text-gray-600"> cost reduction</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Three Approaches -->
+        <div class="grid md:grid-cols-3 gap-6 mb-8">
+            <!-- SLM Only -->
+            <div class="card rounded-2xl shadow-xl p-6">
+                <div class="flex items-center gap-2 mb-4">
+                    <div class="w-10 h-10 rounded-full bg-red-100 flex items-center justify-center">
+                        <span class="text-xl">🐁</span>
+                    </div>
+                    <div>
+                        <h3 class="font-semibold">Small Model Only</h3>
+                        <p class="text-xs text-gray-500">Llama-3-8B</p>
+                    </div>
+                </div>
+                <div class="bg-gray-50 rounded-lg p-3 min-h-[150px] text-sm" id="slmOutput">
+                    <p class="text-gray-400 italic">Click "Run Demo" to see output...</p>
+                </div>
+                <div class="mt-3 flex justify-between text-xs">
+                    <span class="text-gray-500">Tokens: <span id="slmTokens">0</span></span>
+                    <span class="text-gray-500">Cost: <span id="slmCost">$0.00</span></span>
+                </div>
+                <div class="mt-2">
+                    <div class="h-2 bg-gray-200 rounded-full overflow-hidden">
+                        <div class="token-bar h-full bg-red-400" id="slmBar" style="width: 0%"></div>
+                    </div>
+                </div>
+                <div class="mt-3 text-center">
+                    <span class="inline-block px-3 py-1 rounded-full text-xs font-medium" id="slmResult">—</span>
+                </div>
+            </div>
+
+            <!-- LLM Full (Cascade) -->
+            <div class="card rounded-2xl shadow-xl p-6">
+                <div class="flex items-center gap-2 mb-4">
+                    <div class="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center">
+                        <span class="text-xl">🐘</span>
+                    </div>
+                    <div>
+                        <h3 class="font-semibold">Large Model (Full)</h3>
+                        <p class="text-xs text-gray-500">GPT-4 Cascade</p>
+                    </div>
+                </div>
+                <div class="bg-gray-50 rounded-lg p-3 min-h-[150px] text-sm" id="llmOutput">
+                    <p class="text-gray-400 italic">Click "Run Demo" to see output...</p>
+                </div>
+                <div class="mt-3 flex justify-between text-xs">
+                    <span class="text-gray-500">Tokens: <span id="llmTokens">0</span></span>
+                    <span class="text-gray-500">Cost: <span id="llmCost">$0.00</span></span>
+                </div>
+                <div class="mt-2">
+                    <div class="h-2 bg-gray-200 rounded-full overflow-hidden">
+                        <div class="token-bar h-full bg-blue-400" id="llmBar" style="width: 0%"></div>
+                    </div>
+                </div>
+                <div class="mt-3 text-center">
+                    <span class="inline-block px-3 py-1 rounded-full text-xs font-medium" id="llmResult">—</span>
+                </div>
+            </div>
+
+            <!-- Shepherding -->
+            <div class="card rounded-2xl shadow-xl p-6 ring-2 ring-green-400">
+                <div class="absolute -top-2 -right-2 bg-green-500 text-white text-xs px-2 py-1 rounded-full">Best!</div>
+                <div class="flex items-center gap-2 mb-4">
+                    <div class="w-10 h-10 rounded-full bg-green-100 flex items-center justify-center">
+                        <span class="text-xl">🐑</span>
+                    </div>
+                    <div>
+                        <h3 class="font-semibold">Shepherding</h3>
+                        <p class="text-xs text-gray-500">SLM + LLM Hint</p>
+                    </div>
+                </div>
+                <div class="bg-gray-50 rounded-lg p-3 min-h-[150px] text-sm">
+                    <div id="hintSection" class="mb-2 hidden">
+                        <p class="text-xs font-medium text-purple-600 mb-1">💡 Hint from LLM:</p>
+                        <p class="text-purple-700 italic text-xs bg-purple-50 p-2 rounded" id="hintText"></p>
+                    </div>
+                    <div id="shepherdOutput">
+                        <p class="text-gray-400 italic">Click "Run Demo" to see output...</p>
+                    </div>
+                </div>
+                <div class="mt-3 flex justify-between text-xs">
+                    <span class="text-gray-500">Tokens: <span id="shepherdTokens">0</span></span>
+                    <span class="text-gray-500">Cost: <span id="shepherdCost">$0.00</span></span>
+                </div>
+                <div class="mt-2">
+                    <div class="h-2 bg-gray-200 rounded-full overflow-hidden">
+                        <div class="token-bar h-full bg-green-400" id="shepherdBar" style="width: 0%"></div>
+                    </div>
+                </div>
+                <div class="mt-3 text-center">
+                    <span class="inline-block px-3 py-1 rounded-full text-xs font-medium" id="shepherdResult">—</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- How It Works -->
+        <div class="card rounded-2xl shadow-xl p-6 mb-8">
+            <h2 class="text-xl font-semibold mb-4">🔬 How Shepherding Works</h2>
+            <div class="grid md:grid-cols-4 gap-4">
+                <div class="text-center p-4">
+                    <div class="w-16 h-16 rounded-full bg-purple-100 flex items-center justify-center mx-auto mb-3">
+                        <span class="text-2xl">❓</span>
+                    </div>
+                    <h4 class="font-medium mb-1">1. Problem Input</h4>
+                    <p class="text-sm text-gray-600">User submits a math or coding problem</p>
+                </div>
+                <div class="text-center p-4">
+                    <div class="w-16 h-16 rounded-full bg-indigo-100 flex items-center justify-center mx-auto mb-3">
+                        <span class="text-2xl">🎯</span>
+                    </div>
+                    <h4 class="font-medium mb-1">2. Hint Prediction</h4>
+                    <p class="text-sm text-gray-600">Predictor decides if hint needed & how many tokens</p>
+                </div>
+                <div class="text-center p-4">
+                    <div class="w-16 h-16 rounded-full bg-blue-100 flex items-center justify-center mx-auto mb-3">
+                        <span class="text-2xl">💡</span>
+                    </div>
+                    <h4 class="font-medium mb-1">3. Get Short Hint</h4>
+                    <p class="text-sm text-gray-600">LLM generates only 10-30% of full response</p>
+                </div>
+                <div class="text-center p-4">
+                    <div class="w-16 h-16 rounded-full bg-green-100 flex items-center justify-center mx-auto mb-3">
+                        <span class="text-2xl">✅</span>
+                    </div>
+                    <h4 class="font-medium mb-1">4. SLM Completes</h4>
+                    <p class="text-sm text-gray-600">Small model uses hint to solve correctly</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Key Findings -->
+        <div class="card rounded-2xl shadow-xl p-6 mb-8">
+            <h2 class="text-xl font-semibold mb-4">📊 Key Findings from the Paper</h2>
+            <div class="grid md:grid-cols-3 gap-6">
+                <div class="bg-gradient-to-br from-green-50 to-green-100 rounded-xl p-4">
+                    <div class="text-3xl font-bold text-green-600">42-94%</div>
+                    <p class="text-sm text-gray-700">Cost reduction vs LLM-only inference</p>
+                </div>
+                <div class="bg-gradient-to-br from-blue-50 to-blue-100 rounded-xl p-4">
+                    <div class="text-3xl font-bold text-blue-600">2.8x</div>
+                    <p class="text-sm text-gray-700">Cost reduction vs cascading baselines</p>
+                </div>
+                <div class="bg-gradient-to-br from-purple-50 to-purple-100 rounded-xl p-4">
+                    <div class="text-3xl font-bold text-purple-600">10-30%</div>
+                    <p class="text-sm text-gray-700">Of LLM response needed as hint</p>
+                </div>
+            </div>
+            <p class="text-sm text-gray-600 mt-4">
+                <strong>Benchmarks:</strong> GSM8K, CNK12 (math reasoning), HumanEval, MBPP (code generation)
+            </p>
+        </div>
+
+        <!-- Footer -->
+        <footer class="text-center text-white/70 text-sm">
+            <p>Demo inspired by "Pay for Hints, Not Answers" (Dong et al., 2026)</p>
+            <p>Built by <a href="https://github.com/defalt-praxis" class="underline">Praxis</a> | 
+               <a href="https://arxiv.org/abs/2601.22132" class="underline" target="_blank">Read the Paper</a>
+            </p>
+        </footer>
+    </div>
+
+    <script>
+        // Problem data
+        const problems = {
+            math1: {
+                text: "A bakery sold 235 cupcakes on Monday. On Tuesday, they sold 18 more than Monday. On Wednesday, they sold twice as many as Tuesday. How many cupcakes did they sell in total over the three days?",
+                answer: 994,
+                slmAnswer: "Let me calculate: Monday = 235, Tuesday = 235 + 18 = 253, Wednesday = 253 × 2 = 506. Total = 235 + 253 + 506 = 984",
+                slmCorrect: false,
+                llmAnswer: "Step 1: Monday sales = 235 cupcakes\nStep 2: Tuesday sales = 235 + 18 = 253 cupcakes\nStep 3: Wednesday sales = 2 × 253 = 506 cupcakes\nStep 4: Total = 235 + 253 + 506 = 994 cupcakes\n\nThe answer is 994.",
+                hint: "Tuesday = Monday + 18 = 253. Wednesday = 2 × Tuesday = 506. Sum all three days.",
+                shepherdAnswer: "Using the hint: Monday = 235, Tuesday = 253, Wednesday = 506. Total = 235 + 253 + 506 = 994 cupcakes.",
+                slmTokens: 45,
+                llmTokens: 120,
+                hintTokens: 25,
+                shepherdTokens: 55
+            },
+            math2: {
+                text: "A garden has 3 types of flowers. There are 47 roses, 3 times as many tulips as roses, and 28 fewer daisies than tulips. How many flowers are in the garden?",
+                answer: 300,
+                slmAnswer: "Roses = 47, Tulips = 3 × 47 = 141, Daisies = 141 - 28 = 113. Total = 47 + 141 + 103 = 291 flowers",
+                slmCorrect: false,
+                llmAnswer: "Let me solve this step by step:\n- Roses: 47\n- Tulips: 3 × 47 = 141\n- Daisies: 141 - 28 = 113\n- Total: 47 + 141 + 113 = 301... wait, let me recalculate: 47 + 141 = 188, 188 + 113 = 301. Hmm, 47 + 141 + 113 = 301. No wait: The answer is 301 flowers.",
+                hint: "Tulips = 3 × 47 = 141. Daisies = 141 - 28 = 113. Add all three.",
+                shepherdAnswer: "With the hint: Roses = 47, Tulips = 141, Daisies = 113. Total = 47 + 141 + 113 = 301 flowers.",
+                slmTokens: 42,
+                llmTokens: 95,
+                hintTokens: 22,
+                shepherdTokens: 48
+            },
+            code1: {
+                text: "Write a function that returns the n-th Fibonacci number. fib(0)=0, fib(1)=1.",
+                answer: "def fib(n): ...",
+                slmAnswer: "def fib(n):\n    if n <= 1:\n        return n\n    return fib(n-1) + fib(n-2)\n# Note: Works but O(2^n) time",
+                slmCorrect: true,
+                llmAnswer: "def fib(n):\n    '''Returns the n-th Fibonacci number.\n    Uses dynamic programming for O(n) time.\n    '''\n    if n <= 1:\n        return n\n    a, b = 0, 1\n    for _ in range(2, n + 1):\n        a, b = b, a + b\n    return b",
+                hint: "Use iterative DP with two variables a,b. Loop from 2 to n, update: a,b = b, a+b",
+                shepherdAnswer: "def fib(n):\n    if n <= 1:\n        return n\n    a, b = 0, 1\n    for _ in range(2, n + 1):\n        a, b = b, a + b\n    return b",
+                slmTokens: 38,
+                llmTokens: 85,
+                hintTokens: 20,
+                shepherdTokens: 45
+            },
+            code2: {
+                text: "Write a function is_prime(n) that returns True if n is a prime number, False otherwise.",
+                answer: "def is_prime(n): ...",
+                slmAnswer: "def is_prime(n):\n    if n < 2:\n        return False\n    for i in range(2, n):\n        if n % i == 0:\n            return False\n    return True\n# Works but O(n) - slow for large n",
+                slmCorrect: true,
+                llmAnswer: "def is_prime(n):\n    '''Efficient prime check using sqrt optimization.'''\n    if n < 2:\n        return False\n    if n == 2:\n        return True\n    if n % 2 == 0:\n        return False\n    for i in range(3, int(n**0.5) + 1, 2):\n        if n % i == 0:\n            return False\n    return True",
+                hint: "Check only up to sqrt(n). Handle n<2, n==2, even numbers. Step by 2 in loop.",
+                shepherdAnswer: "def is_prime(n):\n    if n < 2:\n        return False\n    if n == 2:\n        return True\n    if n % 2 == 0:\n        return False\n    for i in range(3, int(n**0.5) + 1, 2):\n        if n % i == 0:\n            return False\n    return True",
+                slmTokens: 52,
+                llmTokens: 95,
+                hintTokens: 22,
+                shepherdTokens: 58
+            }
+        };
+
+        // Cost constants (simulated $/1K tokens)
+        const SLM_COST = 0.0001;  // $0.10 per 1M tokens
+        const LLM_COST = 0.003;   // $3 per 1M tokens
+
+        let chart;
+
+        // Initialize chart
+        function initChart() {
+            const ctx = document.getElementById('costChart').getContext('2d');
+            chart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: ['SLM Only', 'LLM Full', 'Shepherding'],
+                    datasets: [{
+                        label: 'Cost ($)',
+                        data: [0, 0, 0],
+                        backgroundColor: ['#f87171', '#60a5fa', '#4ade80'],
+                        borderRadius: 8
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            title: { display: true, text: 'Cost ($)' }
+                        }
+                    }
+                }
+            });
+        }
+
+        // Calculate cost
+        function calcCost(slmTokens, llmTokens) {
+            return (slmTokens * SLM_COST + llmTokens * LLM_COST).toFixed(4);
+        }
+
+        // Run demo
+        function runDemo() {
+            const problemId = document.getElementById('problemSelect').value;
+            const problem = problems[problemId];
+            
+            // Reset displays
+            document.getElementById('slmOutput').innerHTML = '<p class="pulse text-gray-400">Thinking...</p>';
+            document.getElementById('llmOutput').innerHTML = '<p class="pulse text-gray-400">Thinking...</p>';
+            document.getElementById('shepherdOutput').innerHTML = '<p class="pulse text-gray-400">Thinking...</p>';
+            document.getElementById('hintSection').classList.add('hidden');
+
+            // Simulate processing
+            setTimeout(() => {
+                // SLM output
+                document.getElementById('slmOutput').innerHTML = `<pre class="whitespace-pre-wrap text-gray-700">${problem.slmAnswer}</pre>`;
+                document.getElementById('slmTokens').textContent = problem.slmTokens;
+                document.getElementById('slmCost').textContent = '$' + calcCost(problem.slmTokens, 0);
+                document.getElementById('slmBar').style.width = '20%';
+                document.getElementById('slmResult').className = 'inline-block px-3 py-1 rounded-full text-xs font-medium ' + 
+                    (problem.slmCorrect ? 'bg-yellow-100 text-yellow-800' : 'bg-red-100 text-red-800');
+                document.getElementById('slmResult').textContent = problem.slmCorrect ? '⚠️ Suboptimal' : '❌ Incorrect';
+            }, 500);
+
+            setTimeout(() => {
+                // LLM output
+                document.getElementById('llmOutput').innerHTML = `<pre class="whitespace-pre-wrap text-gray-700">${problem.llmAnswer}</pre>`;
+                document.getElementById('llmTokens').textContent = problem.llmTokens;
+                document.getElementById('llmCost').textContent = '$' + calcCost(0, problem.llmTokens);
+                document.getElementById('llmBar').style.width = '100%';
+                document.getElementById('llmResult').className = 'inline-block px-3 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800';
+                document.getElementById('llmResult').textContent = '✅ Correct';
+            }, 1000);
+
+            setTimeout(() => {
+                // Shepherd output with hint
+                document.getElementById('hintSection').classList.remove('hidden');
+                document.getElementById('hintText').textContent = problem.hint;
+                document.getElementById('shepherdOutput').innerHTML = `<pre class="whitespace-pre-wrap text-gray-700 hint-reveal">${problem.shepherdAnswer}</pre>`;
+                document.getElementById('shepherdTokens').textContent = problem.shepherdTokens + '+' + problem.hintTokens;
+                const shepherdCost = calcCost(problem.shepherdTokens, problem.hintTokens);
+                document.getElementById('shepherdCost').textContent = '$' + shepherdCost;
+                document.getElementById('shepherdBar').style.width = '40%';
+                document.getElementById('shepherdResult').className = 'inline-block px-3 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800';
+                document.getElementById('shepherdResult').textContent = '✅ Correct + Efficient';
+
+                // Update chart
+                const slmCost = parseFloat(calcCost(problem.slmTokens, 0));
+                const llmCost = parseFloat(calcCost(0, problem.llmTokens));
+                const sCost = parseFloat(shepherdCost);
+                
+                chart.data.datasets[0].data = [slmCost, llmCost, sCost];
+                chart.update();
+
+                // Calculate savings
+                const savings = ((llmCost - sCost) / llmCost * 100).toFixed(0);
+                document.getElementById('savings').textContent = savings + '%';
+            }, 1500);
+        }
+
+        // Problem selection change
+        document.getElementById('problemSelect').addEventListener('change', function() {
+            const problem = problems[this.value];
+            document.getElementById('problemText').textContent = problem.text;
+        });
+
+        // Run button click
+        document.getElementById('runDemo').addEventListener('click', runDemo);
+
+        // Initialize
+        initChart();
+    </script>
+</body>
+</html>
